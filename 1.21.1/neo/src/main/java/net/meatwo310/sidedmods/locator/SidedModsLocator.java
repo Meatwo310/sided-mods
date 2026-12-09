@@ -1,9 +1,6 @@
 package net.meatwo310.sidedmods.locator;
 
-import com.electronwill.nightconfig.core.Config;
-import com.electronwill.nightconfig.toml.TomlParser;
 import net.meatwo310.sidedmods.Constants;
-import net.meatwo310.sidedmods.ModSelector;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.ModLoadingException;
 import net.neoforged.fml.ModLoadingIssue;
@@ -13,15 +10,8 @@ import net.neoforged.neoforgespi.ILaunchContext;
 import net.neoforged.neoforgespi.locating.IDiscoveryPipeline;
 import net.neoforged.neoforgespi.locating.IModFileCandidateLocator;
 
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.zip.ZipFile;
 
 /**
  * Hides mod jars in the mods folder that must not be loaded on the current physical side.
@@ -30,9 +20,6 @@ import java.util.zip.ZipFile;
  * as already located via {@link ILaunchContext#addLocated(Path)}, which makes every later locator skip them.
  */
 public class SidedModsLocator implements IModFileCandidateLocator {
-    private static final String MODS_TOML = "META-INF/neoforge.mods.toml";
-    private static final String JAR_SUFFIX = ".jar";
-
     @Override
     public void findCandidates(ILaunchContext context, IDiscoveryPipeline pipeline) {
         SidedModsConfig config;
@@ -61,49 +48,30 @@ public class SidedModsLocator implements IModFileCandidateLocator {
             if (context.addLocated(file)) {
                 Constants.LOGGER.info("Skipping {} on physical {} (matched {} entry \"{}\")", fileName, dist, excludedKey, match.get());
             } else {
-                // Already claimed earlier, e.g. a jar providing FML services that lives in the service layer.
-                Constants.LOGGER.warn("Cannot skip {} on physical {}: it was already loaded before {} ran", fileName, dist, Constants.MODID);
+                // Already claimed earlier: a jar providing FML services, loaded into the service layer before any
+                // locator runs. Only the Java agent can keep it out.
+                Constants.LOGGER.warn("Cannot skip {} on physical {}: it provides FML services and was loaded before {} ran. "
+                                + "Start the game with -javaagent:<path to the {} jar> to skip it as well",
+                        fileName, dist, Constants.MODID, Constants.MODID);
             }
         }
     }
 
     private static List<Path> listJars(Path modsDir) {
-        if (!Files.isDirectory(modsDir)) return List.of();
-        try (var files = Files.list(modsDir)) {
-            return files
-                    .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(JAR_SUFFIX))
-                    .filter(Files::isRegularFile)
-                    .toList();
-        } catch (IOException e) {
+        try {
+            return ModJars.list(modsDir);
+        } catch (Exception e) {
             Constants.LOGGER.error("Failed to list {}", modsDir, e);
             return List.of();
         }
     }
 
     /**
-     * Reads the mod ids declared in the jar's {@code neoforge.mods.toml}. Jars without one (plain libraries) or
-     * unreadable jars yield an empty list; they can still be matched by file name.
+     * Unreadable jars yield an empty list; they can still be matched by file name.
      */
     private static List<String> readModIds(Path jar) {
-        try (var zip = new ZipFile(jar.toFile())) {
-            var entry = zip.getEntry(MODS_TOML);
-            if (entry == null) return List.of();
-
-            Config toml;
-            try (var reader = new InputStreamReader(zip.getInputStream(entry), StandardCharsets.UTF_8)) {
-                toml = new TomlParser().parse(reader);
-            }
-
-            List<?> mods = toml.get("mods");
-            if (mods == null) return List.of();
-
-            var modIds = new ArrayList<String>(mods.size());
-            for (var mod : mods) {
-                if (mod instanceof Config modConfig && modConfig.get("modId") instanceof String modId) {
-                    modIds.add(modId);
-                }
-            }
-            return modIds;
+        try {
+            return ModJars.readModIds(jar);
         } catch (Exception e) {
             Constants.LOGGER.warn("Failed to read mod ids from {}; it can only be matched by file name", jar.getFileName(), e);
             return List.of();

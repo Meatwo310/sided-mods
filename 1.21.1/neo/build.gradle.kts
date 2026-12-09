@@ -10,6 +10,10 @@ dependencies {
 // so give it a stable module name instead of one derived from the file name.
 tasks.jar {
     manifest {
-        attributes("Automatic-Module-Name" to "net.meatwo310.sidedmods")
+        attributes(
+            "Automatic-Module-Name" to "net.meatwo310.sidedmods",
+            // Optional -javaagent entry point that also keeps excluded FML service jars out of the service layer.
+            "Premain-Class" to "net.meatwo310.sidedmods.locator.SidedModsAgent",
+        )
     }
 }

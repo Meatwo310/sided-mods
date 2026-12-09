@@ -50,10 +50,26 @@ client_only = ["jei", "xaerominimap", "oculus-*.jar"]
 server_only = ["spark-*.jar"]
 ```
 
+## Skipping FML service jars (Java agent)
+
+Some client-only mods, such as Sodium and Ixeris, ship FML services that run before mod discovery. On a dedicated server Sodium's `GraphicsBootstrapper` crashes the launch (`NoClassDefFoundError: org/lwjgl/Version`) before the locator gets a chance to skip it.
+
+To skip those too, load the same jar as a Java agent. On a NeoForge server, add this line to `user_jvm_args.txt`:
+
+```
+-javaagent:mods/sidedmods-1.21.1-neoforge-v<version>.jar
+```
+
+Before FML starts, the agent reads `config/sidedmods.toml`, works out which jars in `mods` are excluded on this side, and patches FML's `ModDirTransformerDiscoverer.shouldLoadInServiceLayer` so those jars are not loaded into the SERVICE layer. They then go through normal discovery, where the locator skips them as usual. Files in the `mods` folder are never moved or modified.
+
+- The side is taken from `--launchTarget` (`forgeserver` → dedicated server, `forgeclient` → client). When it cannot be determined, the agent does nothing.
+- The agent depends on a private FML method (verified with FML 4.0.45 / NeoForge 21.1.268). If the method is not found or anything fails, it prints a `[sidedmods agent]` warning to stdout and leaves FML untouched.
+- The agent is optional. Without it, everything else works as before.
+
 ## Limitations
 
 - Only jars directly in the `mods` folder are affected. Jar-in-jar libraries are not matched directly, but they are not loaded either when their parent jar is skipped.
-- Jars that themselves provide FML services (other locators, ModLauncher transformation services, and so on) are loaded into the SERVICE layer before this mod runs, so they cannot be skipped. A warning is logged when one matches.
+- Jars that themselves provide FML services (Sodium's and Ixeris's `GraphicsBootstrapper`, other locators, ModLauncher transformation services, and so on) are loaded into the SERVICE layer before this mod runs, so the locator alone cannot skip them. A warning is logged when one matches. Use the [Java agent](#skipping-fml-service-jars-java-agent) for these.
 - The config is read with its own parser, separate from NeoForge's config system, so it cannot be edited from the in-game config screen.
 - **Fabric mods loaded through Sinytra Connector cannot be skipped.** Connector lists the `mods` folder itself and ignores the "already located" mark. Connector does, however, honor the `environment` field in `fabric.mod.json`.
 
