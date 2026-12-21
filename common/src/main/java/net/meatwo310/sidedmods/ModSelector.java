@@ -21,9 +21,9 @@ public final class ModSelector {
             var value = raw.trim();
             if (value.isEmpty()) continue;
             if (MOD_ID.matcher(value).matches()) {
-                entries.add(new Entry(value, value, null));
+                entries.add(new ModIdEntry(value, value));
             } else {
-                entries.add(new Entry(value, null, globToPattern(value)));
+                entries.add(new GlobEntry(value, globToPattern(value)));
             }
         }
         return new ModSelector(List.copyOf(entries));
@@ -35,8 +35,8 @@ public final class ModSelector {
 
     public Optional<String> match(String fileName, Collection<String> modIds) {
         for (var entry : entries) {
-            if (entry.modId != null ? modIds.contains(entry.modId) : entry.fileName.matcher(fileName).matches()) {
-                return Optional.of(entry.raw);
+            if (entry.matches(fileName, modIds)) {
+                return Optional.of(entry.raw());
             }
         }
         return Optional.empty();
@@ -60,5 +60,23 @@ public final class ModSelector {
         return Pattern.compile(regex.toString(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     }
 
-    private record Entry(String raw, String modId, Pattern fileName) {}
+    private sealed interface Entry {
+        String raw();
+
+        boolean matches(String fileName, Collection<String> modIds);
+    }
+
+    private record ModIdEntry(String raw, String modId) implements Entry {
+        @Override
+        public boolean matches(String fileName, Collection<String> modIds) {
+            return modIds.contains(modId);
+        }
+    }
+
+    private record GlobEntry(String raw, Pattern pattern) implements Entry {
+        @Override
+        public boolean matches(String fileName, Collection<String> modIds) {
+            return pattern.matcher(fileName).matches();
+        }
+    }
 }

@@ -6,9 +6,12 @@ plugins {
 dependencies {
 }
 
-// hashCode() of this name is 0, so this jar's GraphicsBootstrapper runs first. Keep it that way.
+// The SERVICE layer's catalog orders modules by name hash, so hash 0 makes our GraphicsBootstrapper run first.
+val moduleName = "net.meatwo310.sidedmods.lwwtutg"
+check(moduleName.hashCode() == 0) { "hashCode of $moduleName must be 0" }
+
 tasks.jar {
     manifest {
-        attributes("Automatic-Module-Name" to "net.meatwo310.sidedmods.lwwtutg")
+        attributes("Automatic-Module-Name" to moduleName)
     }
 }
