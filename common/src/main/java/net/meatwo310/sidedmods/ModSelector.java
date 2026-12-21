@@ -6,13 +6,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
-/**
- * Matches mod files against a list of user supplied entries.
- * <p>
- * An entry that is a valid mod id (for example {@code jei}) matches every mod file that declares that mod id.
- * Any other entry is a file name pattern, where {@code *} matches any run of characters and {@code ?} matches a
- * single character (for example {@code jei-*.jar}). File name patterns are case-insensitive.
- */
 public final class ModSelector {
     private static final Pattern MOD_ID = Pattern.compile("[a-z][a-z0-9_]{1,63}");
 
@@ -40,9 +33,6 @@ public final class ModSelector {
         return entries.isEmpty();
     }
 
-    /**
-     * @return the first entry matching the given file, if any.
-     */
     public Optional<String> match(String fileName, Collection<String> modIds) {
         for (var entry : entries) {
             if (entry.modId != null ? modIds.contains(entry.modId) : entry.fileName.matcher(fileName).matches()) {

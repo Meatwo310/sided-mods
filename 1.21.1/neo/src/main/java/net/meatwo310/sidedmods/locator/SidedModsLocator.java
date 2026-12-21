@@ -24,12 +24,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.zip.ZipFile;
 
-/**
- * Hides mod jars in the mods folder that must not be loaded on the current physical side.
- * <p>
- * This locator never adds mods itself. It runs before the built-in mods folder locator and marks the excluded jars
- * as already located via {@link ILaunchContext#addLocated(Path)}, which makes every later locator skip them.
- */
 public class SidedModsLocator implements IModFileCandidateLocator {
     private static final String MODS_TOML = "META-INF/neoforge.mods.toml";
     private static final String JAR_SUFFIX = ".jar";
@@ -46,7 +40,6 @@ public class SidedModsLocator implements IModFileCandidateLocator {
         }
 
         var dist = FMLLoader.getDist();
-        // On the client, server-only mods are skipped and vice versa.
         var excluded = dist == Dist.CLIENT ? config.serverOnly() : config.clientOnly();
         var excludedKey = dist == Dist.CLIENT ? SidedModsConfig.SERVER_ONLY : SidedModsConfig.CLIENT_ONLY;
         if (excluded.isEmpty()) {
@@ -60,14 +53,10 @@ public class SidedModsLocator implements IModFileCandidateLocator {
             if (match.isEmpty()) continue;
 
             if (context.addLocated(file)) {
-                Constants.LOGGER.info("Skipping {} on physical {} (matched {} entry \"{}\")", fileName, dist, excludedKey, match.get());
-            } else if (GraphicsBootstrapperGate.excludedServiceJars().contains(file.toAbsolutePath().normalize())) {
-                Constants.LOGGER.debug("{} is a service jar whose services were already removed", fileName);
-            } else {
-                // Already claimed earlier: a jar providing FML services, which lives in the SERVICE layer.
+                Constants.LOGGER.info("Skipping {} ({} \"{}\")", fileName, excludedKey, match.get());
+            } else if (!GraphicsBootstrapperGate.excludedServiceJars().contains(file.toAbsolutePath().normalize())) {
                 var serviceKey = dist == Dist.CLIENT ? SidedModsConfig.SERVER_ONLY_SERVICE_JARS : SidedModsConfig.CLIENT_ONLY_SERVICE_JARS;
-                Constants.LOGGER.warn("Cannot skip {} on physical {}: it provides FML services and was loaded before {} ran. List it in {} instead",
-                        fileName, dist, Constants.MODID, serviceKey);
+                Constants.LOGGER.warn("{} is a service jar and cannot be skipped by {}; consider listing \"{}\" in {} instead", fileName, excludedKey, match.get(), serviceKey);
             }
         }
     }
@@ -85,10 +74,6 @@ public class SidedModsLocator implements IModFileCandidateLocator {
         }
     }
 
-    /**
-     * Reads the mod ids declared in the jar's {@code neoforge.mods.toml}. Jars without one (plain libraries) or
-     * unreadable jars yield an empty list; they can still be matched by file name.
-     */
     public static List<String> readModIds(Path jar) {
         try (var zip = new ZipFile(jar.toFile())) {
             var entry = zip.getEntry(MODS_TOML);
@@ -110,14 +95,14 @@ public class SidedModsLocator implements IModFileCandidateLocator {
             }
             return modIds;
         } catch (Exception e) {
-            Constants.LOGGER.warn("Failed to read mod ids from {}; it can only be matched by file name", jar.getFileName(), e);
+            Constants.LOGGER.warn("Failed to read mod ids from {}", jar.getFileName(), e);
             return List.of();
         }
     }
 
     @Override
     public int getPriority() {
-        // Must run before the built-in mods folder locator (default priority) and every other locator.
+        // Before the mods-folder locator.
         return HIGHEST_SYSTEM_PRIORITY + 1000;
     }
 

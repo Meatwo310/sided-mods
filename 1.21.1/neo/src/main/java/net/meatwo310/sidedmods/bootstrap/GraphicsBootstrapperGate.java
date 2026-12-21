@@ -46,22 +46,7 @@ import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 import java.util.stream.Collectors;
 
-/**
- * Excludes the jars listed in {@code client_only_service_jars} / {@code server_only_service_jars}: jars that provide FML services (and so live in the SERVICE layer before any locator runs).
- * <p>
- * Runs as the first {@link GraphicsBootstrapper}, because this jar's module name has a {@code String.hashCode()} of 0
- * and so comes first in the SERVICE layer's service catalog (see the jar manifest in build.gradle.kts). For every
- * other module in that layer whose jar matches the excluded list:
- * <ol>
- *     <li>Its service providers are removed from the layer's {@code ServicesCatalog} (a JDK internal, reached through
- *     {@code IMPL_LOOKUP}). Every later {@code ServiceLoader} lookup in the layer, such as FML's locators and readers
- *     or ModLauncher's transformation services, then no longer sees them.</li>
- *     <li>The GraphicsBootstrapper loop that is running right now iterates over a snapshot, so if the module also
- *     provides GraphicsBootstrappers, {@code ImmediateWindowHandler} is redefined (through {@link Instrumentation}
- *     obtained with {@code InstrumentationImpl.loadAgent}) to return early for those classes.</li>
- * </ol>
- * The module itself stays in the layer; only its services are gone. Any failure is logged and the launch continues.
- */
+// FML 4.x runs GraphicsBootstrappers before its side check; this one runs first (see build.gradle.kts).
 public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
     private static final String SKIP_PROPERTY = "sidedmods.skippedGraphicsBootstrappers";
     private static final String IMMEDIATE_WINDOW_HANDLER = "net.neoforged.fml.loading.ImmediateWindowHandler";
@@ -70,7 +55,6 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
 
     private static volatile Set<Path> excludedServiceJars = Set.of();
 
-    /** Jars whose services this class removed, so the locator does not warn about them again. */
     public static Set<Path> excludedServiceJars() {
         return excludedServiceJars;
     }
@@ -89,7 +73,7 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
         try {
             config = SidedModsConfig.load(FMLPaths.CONFIGDIR.get());
         } catch (Exception e) {
-            Constants.LOGGER.error("Failed to load config/{}; not excluding service jars", SidedModsConfig.FILE_NAME, e);
+            Constants.LOGGER.error("Failed to load config/{}", SidedModsConfig.FILE_NAME, e);
             return;
         }
         var excluded = client.get() ? config.serverOnlyServiceJars() : config.clientOnlyServiceJars();
@@ -99,14 +83,14 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
         if (excluded.isEmpty() && plain.isEmpty()) return;
 
         try {
-            exclude(excluded, excludedKey, plain, plainKey, client.get() ? "client" : "server");
+            exclude(excluded, excludedKey, plain, plainKey);
         } catch (Throwable t) {
             System.clearProperty(SKIP_PROPERTY);
-            Constants.LOGGER.error("Failed to exclude service jars; they will be loaded as usual", t);
+            Constants.LOGGER.error("Failed to exclude service jars", t);
         }
     }
 
-    private void exclude(ModSelector excluded, String excludedKey, ModSelector plain, String plainKey, String side) throws Throwable {
+    private void exclude(ModSelector excluded, String excludedKey, ModSelector plain, String plainKey) throws Throwable {
         var layer = getClass().getModule().getLayer();
         var targets = new LinkedHashMap<Module, Path>();
         for (ResolvedModule resolved : layer.configuration().modules()) {
@@ -118,13 +102,12 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
             var modIds = SidedModsLocator.readModIds(jar.get());
             var match = excluded.match(fileName, modIds);
             if (match.isEmpty()) {
-                // The locator cannot skip service jars, and this one may crash the launch before the locator runs.
+                // Already loaded into the SERVICE layer, so the plain lists cannot skip it.
                 plain.match(fileName, modIds).ifPresent(entry -> Constants.LOGGER.warn(
-                        "{} provides FML services, so the {} entry \"{}\" cannot skip it. List it in {} instead",
-                        fileName, plainKey, entry, excludedKey));
+                        "{} is a service jar and cannot be skipped by {}; consider listing \"{}\" in {} instead", fileName, plainKey, entry, excludedKey));
                 continue;
             }
-            Constants.LOGGER.info("Excluding service jar {} on physical {} (matched {} entry \"{}\")", fileName, side, excludedKey, match.get());
+            Constants.LOGGER.info("Excluding service jar {} ({} \"{}\")", fileName, excludedKey, match.get());
             targets.put(module, jar.get());
         }
         if (targets.isEmpty()) return;
@@ -134,7 +117,7 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
         excludedServiceJars = Set.copyOf(targets.values());
         Constants.LOGGER.info("Removed services: {}", removed);
 
-        // Bootstrappers of the excluded modules are still in the snapshot the running loop iterates over.
+        // The running loop iterates over a snapshot, so removing them from the catalog is not enough.
         var bootstrappers = removed.getOrDefault(GraphicsBootstrapper.class.getName(), List.of());
         if (bootstrappers.isEmpty()) return;
         System.setProperty(SKIP_PROPERTY, bootstrappers.stream().collect(Collectors.joining("\n", "\n", "\n")));
@@ -148,7 +131,6 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
         Constants.LOGGER.info("Skipping GraphicsBootstrappers {}", bootstrappers);
     }
 
-    /** {@return the client/server side from {@code --launchTarget}, or empty if there is none} */
     private static Optional<Boolean> isClientLaunch(String[] arguments) {
         var args = Arrays.asList(arguments);
         int index = args.indexOf("--launchTarget");
@@ -175,12 +157,7 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
         }
     }
 
-    /**
-     * Removes the providers of the given modules from the layer's {@code ServicesCatalog}, whose per-service lists
-     * are live {@code CopyOnWriteArrayList}s.
-     *
-     * @return the removed provider class names, by service name
-     */
+    // The per-service lists are live CopyOnWriteArrayLists.
     @SuppressWarnings("unchecked")
     private static Map<String, List<String>> removeServices(MethodHandles.Lookup lookup, ModuleLayer layer, Set<Module> modules) throws Throwable {
         var catalogClass = Class.forName("jdk.internal.module.ServicesCatalog");
@@ -213,10 +190,6 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
         return lookup;
     }
 
-    /**
-     * Defines the agent class in the system class loader, then calls {@code InstrumentationImpl.loadAgent} with a
-     * manifest-only jar naming it as {@code Launcher-Agent-Class}. Needs neither launch arguments nor jdk.attach.
-     */
     private static Instrumentation obtainInstrumentation(MethodHandles.Lookup lookup) throws Throwable {
         var systemLoader = ClassLoader.getSystemClassLoader();
         Class<?> agent;
@@ -241,7 +214,6 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
             attributes.putValue("Launcher-Agent-Class", AGENT);
             attributes.putValue("Can-Redefine-Classes", "true");
             try (var ignored = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
-                // manifest only
             }
             lookup.findStatic(Class.forName("sun.instrument.InstrumentationImpl"), "loadAgent",
                     MethodType.methodType(void.class, String.class)).invoke(jar.toString());
@@ -254,11 +226,7 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
         return instrumentation;
     }
 
-    /**
-     * Prepends, to every void method that calls {@link GraphicsBootstrapper#bootstrap} and takes a GraphicsBootstrapper
-     * parameter (the {@code forEach} lambda in {@code ImmediateWindowHandler.load}, called once per bootstrapper):
-     * <pre>{@code if (System.getProperty(SKIP_PROPERTY, "").contains("\n" + bootstrapper.getClass().getName() + "\n")) return;}</pre>
-     */
+    // Prepends `if (System.getProperty(SKIP_PROPERTY, "").contains("\n" + bootstrapper.getClass().getName() + "\n")) return;`
     private static byte[] patch(byte[] classBytes) {
         var node = new ClassNode();
         new ClassReader(classBytes).accept(node, 0);
@@ -304,7 +272,6 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
         return false;
     }
 
-    /** {@return the local variable slot of the GraphicsBootstrapper parameter, or -1} */
     private static int bootstrapperSlot(MethodNode method) {
         int slot = (method.access & Opcodes.ACC_STATIC) != 0 ? 0 : 1;
         for (Type arg : Type.getArgumentTypes(method.desc)) {

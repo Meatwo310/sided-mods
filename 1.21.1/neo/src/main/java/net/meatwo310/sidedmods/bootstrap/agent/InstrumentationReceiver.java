@@ -2,11 +2,7 @@ package net.meatwo310.sidedmods.bootstrap.agent;
 
 import java.lang.instrument.Instrumentation;
 
-/**
- * Java agent entry point. {@code GraphicsBootstrapperGate} defines a copy of this class in the system class loader
- * and loads it as an agent; the JVM then hands over its {@link Instrumentation}. Must not reference other classes
- * of this mod, which the system class loader cannot see.
- */
+// Defined in the system class loader; must not reference other classes of this mod.
 public final class InstrumentationReceiver {
     public static volatile Instrumentation instrumentation;
 
