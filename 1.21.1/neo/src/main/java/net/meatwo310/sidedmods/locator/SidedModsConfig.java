@@ -16,10 +16,12 @@ import java.util.List;
  * {@code config/sidedmods.toml}. Read directly with NightConfig, because the locator runs long before
  * NeoForge's config system is available.
  */
-record SidedModsConfig(ModSelector clientOnly, ModSelector serverOnly) {
-    static final String FILE_NAME = Constants.MODID + ".toml";
-    static final String CLIENT_ONLY = "client_only";
-    static final String SERVER_ONLY = "server_only";
+public record SidedModsConfig(ModSelector clientOnly, ModSelector serverOnly, ModSelector clientOnlyServiceJars, ModSelector serverOnlyServiceJars) {
+    public static final String FILE_NAME = Constants.MODID + ".toml";
+    public static final String CLIENT_ONLY = "client_only";
+    public static final String SERVER_ONLY = "server_only";
+    public static final String CLIENT_ONLY_SERVICE_JARS = "client_only_service_jars";
+    public static final String SERVER_ONLY_SERVICE_JARS = "server_only_service_jars";
 
     private static final String DEFAULT_CONTENT = """
             # Sided Mods configuration
@@ -35,9 +37,16 @@ record SidedModsConfig(ModSelector clientOnly, ModSelector serverOnly) {
 
             # Mods that should only be loaded on the physical (dedicated) server (skipped on clients).
             server_only = []
+
+            # Jars that provide FML services are loaded before mods are filtered, so the lists above
+            # cannot skip them. List them here instead, usually by file name (e.g. "sodium-neoforge-*.jar"):
+            # their services are removed, which also stops the mods they add.
+            # This relies on internal Java APIs; if it fails, an error is logged and the jar loads as usual.
+            client_only_service_jars = []
+            server_only_service_jars = []
             """;
 
-    static SidedModsConfig load(Path configDir) throws IOException {
+    public static SidedModsConfig load(Path configDir) throws IOException {
         var file = configDir.resolve(FILE_NAME);
         if (Files.notExists(file)) {
             Files.createDirectories(configDir);
@@ -51,7 +60,9 @@ record SidedModsConfig(ModSelector clientOnly, ModSelector serverOnly) {
 
         return new SidedModsConfig(
                 ModSelector.of(readStringList(config, CLIENT_ONLY)),
-                ModSelector.of(readStringList(config, SERVER_ONLY)));
+                ModSelector.of(readStringList(config, SERVER_ONLY)),
+                ModSelector.of(readStringList(config, CLIENT_ONLY_SERVICE_JARS)),
+                ModSelector.of(readStringList(config, SERVER_ONLY_SERVICE_JARS)));
     }
 
     private static List<String> readStringList(CommentedConfig config, String key) {

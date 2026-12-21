@@ -4,6 +4,7 @@ import com.electronwill.nightconfig.core.Config;
 import com.electronwill.nightconfig.toml.TomlParser;
 import net.meatwo310.sidedmods.Constants;
 import net.meatwo310.sidedmods.ModSelector;
+import net.meatwo310.sidedmods.bootstrap.GraphicsBootstrapperGate;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.ModLoadingException;
 import net.neoforged.fml.ModLoadingIssue;
@@ -60,9 +61,13 @@ public class SidedModsLocator implements IModFileCandidateLocator {
 
             if (context.addLocated(file)) {
                 Constants.LOGGER.info("Skipping {} on physical {} (matched {} entry \"{}\")", fileName, dist, excludedKey, match.get());
+            } else if (GraphicsBootstrapperGate.excludedServiceJars().contains(file.toAbsolutePath().normalize())) {
+                Constants.LOGGER.debug("{} is a service jar whose services were already removed", fileName);
             } else {
-                // Already claimed earlier, e.g. a jar providing FML services that lives in the service layer.
-                Constants.LOGGER.warn("Cannot skip {} on physical {}: it was already loaded before {} ran", fileName, dist, Constants.MODID);
+                // Already claimed earlier: a jar providing FML services, which lives in the SERVICE layer.
+                var serviceKey = dist == Dist.CLIENT ? SidedModsConfig.SERVER_ONLY_SERVICE_JARS : SidedModsConfig.CLIENT_ONLY_SERVICE_JARS;
+                Constants.LOGGER.warn("Cannot skip {} on physical {}: it provides FML services and was loaded before {} ran. List it in {} instead",
+                        fileName, dist, Constants.MODID, serviceKey);
             }
         }
     }
@@ -84,7 +89,7 @@ public class SidedModsLocator implements IModFileCandidateLocator {
      * Reads the mod ids declared in the jar's {@code neoforge.mods.toml}. Jars without one (plain libraries) or
      * unreadable jars yield an empty list; they can still be matched by file name.
      */
-    private static List<String> readModIds(Path jar) {
+    public static List<String> readModIds(Path jar) {
         try (var zip = new ZipFile(jar.toFile())) {
             var entry = zip.getEntry(MODS_TOML);
             if (entry == null) return List.of();
