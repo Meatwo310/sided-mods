@@ -1,5 +1,6 @@
 package net.meatwo310.sidedmods.bootstrap;
 
+import cpw.mods.niofs.union.UnionFileSystem;
 import net.meatwo310.sidedmods.Constants;
 import net.meatwo310.sidedmods.config.Side;
 import net.meatwo310.sidedmods.config.SideRules;
@@ -121,13 +122,10 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
         if (location.isEmpty()) return Optional.empty();
         URI uri = location.get();
         try {
-            if ("union".equals(uri.getScheme())) {
-                // securejarhandler: union:/path/to/file.jar#<id>!/
-                String ssp = uri.getSchemeSpecificPart();
-                int hash = ssp.lastIndexOf('#');
-                uri = new URI("file", null, hash >= 0 ? ssp.substring(0, hash) : ssp, null);
-            }
-            Path path = Path.of(uri).toAbsolutePath().normalize();
+            Path path = Path.of(uri);
+            // Do not parse the union URI: it has '!' in the jar path replaced with '_'.
+            if (path.getFileSystem() instanceof UnionFileSystem union) path = union.getPrimaryPath();
+            path = path.toAbsolutePath().normalize();
             return Files.isRegularFile(path) ? Optional.of(path) : Optional.empty();
         } catch (Exception e) {
             Constants.LOGGER.debug("Cannot map module {} at {} to a jar", module.name(), uri);
