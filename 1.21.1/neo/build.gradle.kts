@@ -12,6 +12,11 @@ check(moduleName.hashCode() == 0) { "hashCode of $moduleName must be 0" }
 
 tasks.jar {
     manifest {
-        attributes("Automatic-Module-Name" to moduleName)
+        attributes(
+            "Automatic-Module-Name" to moduleName,
+            // Read by BootstrapperSkipper, which loads this jar as an agent.
+            "Launcher-Agent-Class" to "net.meatwo310.sidedmods.bootstrap.agent.InstrumentationReceiver",
+            "Can-Redefine-Classes" to "true",
+        )
     }
 }

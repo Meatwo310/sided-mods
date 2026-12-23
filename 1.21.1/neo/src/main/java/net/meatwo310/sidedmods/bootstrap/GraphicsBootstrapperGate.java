@@ -67,7 +67,7 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
         List<String> bootstrappers = removed.getOrDefault(GraphicsBootstrapper.class.getName(), List.of());
         if (bootstrappers.isEmpty()) return;
         // The running bootstrapper loop iterates over a snapshot, so removing them from the catalog is not enough.
-        BootstrapperSkipper.skip(bootstrappers);
+        BootstrapperSkipper.skip(bootstrappers, ownJar(layer));
         Constants.LOGGER.info("Skipping GraphicsBootstrappers {}", bootstrappers);
     }
 
@@ -101,6 +101,12 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
         if (index < 0 || index + 1 >= args.size()) return Optional.empty();
         String target = args.get(index + 1);
         return Optional.of(target.contains("client") ? Side.CLIENT : Side.SERVER);
+    }
+
+    private static Path ownJar(ModuleLayer layer) {
+        return layer.configuration().findModule(GraphicsBootstrapperGate.class.getModule().getName())
+                .flatMap(GraphicsBootstrapperGate::jarPath)
+                .orElseThrow(() -> new IllegalStateException(Constants.MODID + " is not running from a jar"));
     }
 
     private static Optional<Path> jarPath(ResolvedModule module) {

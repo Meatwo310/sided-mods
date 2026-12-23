@@ -1,6 +1,5 @@
 package net.meatwo310.sidedmods.bootstrap;
 
-import net.meatwo310.sidedmods.Constants;
 import net.neoforged.neoforgespi.earlywindow.GraphicsBootstrapper;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -23,12 +22,8 @@ import java.lang.instrument.ClassDefinition;
 import java.lang.instrument.Instrumentation;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
-import java.util.jar.Attributes;
-import java.util.jar.JarOutputStream;
-import java.util.jar.Manifest;
 
 final class BootstrapperSkipper {
     private static final String SKIP_PROPERTY = "sidedmods.skippedGraphicsBootstrappers";
@@ -39,7 +34,7 @@ final class BootstrapperSkipper {
 
     private BootstrapperSkipper() {}
 
-    static void skip(Collection<String> bootstrappers) throws Throwable {
+    static void skip(Collection<String> bootstrappers, Path agentJar) throws Throwable {
         if (bootstrappers.isEmpty()) return;
         System.setProperty(SKIP_PROPERTY, DELIMITER + String.join(DELIMITER, bootstrappers) + DELIMITER);
         Class<?> handler = Class.forName(IMMEDIATE_WINDOW_HANDLER, false, GraphicsBootstrapper.class.getClassLoader());
@@ -49,15 +44,15 @@ final class BootstrapperSkipper {
             original = in.readAllBytes();
         }
         MethodHandles.Lookup lookup = ServicesCatalogAccess.implLookup();
-        obtainInstrumentation(lookup).redefineClasses(new ClassDefinition(handler, patch(original)));
+        obtainInstrumentation(lookup, agentJar).redefineClasses(new ClassDefinition(handler, patch(original)));
     }
 
     static void clearPending() {
         System.clearProperty(SKIP_PROPERTY);
     }
 
-    // loadAgent needs neither launch arguments nor jdk.attach; the receiver is defined in the system loader because the agent jar is manifest-only.
-    private static Instrumentation obtainInstrumentation(MethodHandles.Lookup lookup) throws Throwable {
+    // loadAgent needs neither launch arguments nor jdk.attach; it only reads the jar's manifest (see build.gradle.kts), so the receiver is defined in the system loader here.
+    private static Instrumentation obtainInstrumentation(MethodHandles.Lookup lookup, Path agentJar) throws Throwable {
         ClassLoader systemLoader = ClassLoader.getSystemClassLoader();
         Class<?> agent;
         try {
@@ -73,20 +68,15 @@ final class BootstrapperSkipper {
                     .invoke(systemLoader, AGENT, bytes, 0, bytes.length);
         }
 
-        Path jar = Files.createTempFile(Constants.MODID + "-agent", ".jar");
+        // loadAgent cannot open non-ASCII paths on Windows; a relative path avoids those in the game directory's parents.
+        Path workingDir = Path.of("").toAbsolutePath();
+        Path jar = agentJar.startsWith(workingDir) ? workingDir.relativize(agentJar) : agentJar;
         try {
-            Manifest manifest = new Manifest();
-            Attributes attributes = manifest.getMainAttributes();
-            attributes.put(Attributes.Name.MANIFEST_VERSION, "1.0");
-            attributes.putValue("Launcher-Agent-Class", AGENT);
-            attributes.putValue("Can-Redefine-Classes", "true");
-            try (JarOutputStream ignored = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
-                // manifest only
-            }
             lookup.findStatic(Class.forName("sun.instrument.InstrumentationImpl"), "loadAgent",
                     MethodType.methodType(void.class, String.class)).invoke(jar.toString());
-        } finally {
-            Files.deleteIfExists(jar);
+        } catch (InternalError e) {
+            if (jar.toString().chars().allMatch(c -> c < 0x80)) throw e;
+            throw new IllegalStateException("Cannot load " + jar + " as an agent; rename it to use only ASCII characters", e);
         }
 
         Instrumentation instrumentation = (Instrumentation) lookup.findStaticGetter(agent, "instrumentation", Instrumentation.class).invoke();
