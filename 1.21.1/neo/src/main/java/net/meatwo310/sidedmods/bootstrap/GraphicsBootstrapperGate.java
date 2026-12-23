@@ -22,6 +22,8 @@ import java.util.Set;
 
 // FML 4.x runs GraphicsBootstrappers before its side check; this one runs first (see build.gradle.kts).
 public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
+    private static final String AGENT_JAR_PROPERTY = "sidedmods.agentJar";
+
     @Override
     public String name() {
         return Constants.MODID;
@@ -67,7 +69,7 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
         List<String> bootstrappers = removed.getOrDefault(GraphicsBootstrapper.class.getName(), List.of());
         if (bootstrappers.isEmpty()) return;
         // The running bootstrapper loop iterates over a snapshot, so removing them from the catalog is not enough.
-        BootstrapperSkipper.skip(bootstrappers, ownJar(layer));
+        BootstrapperSkipper.skip(bootstrappers, agentJar(layer));
         Constants.LOGGER.info("Skipping GraphicsBootstrappers {}", bootstrappers);
     }
 
@@ -103,7 +105,10 @@ public class GraphicsBootstrapperGate implements GraphicsBootstrapper {
         return Optional.of(target.contains("client") ? Side.CLIENT : Side.SERVER);
     }
 
-    private static Path ownJar(ModuleLayer layer) {
+    private static Path agentJar(ModuleLayer layer) {
+        // Set by development runs, which load this mod from a directory (see build.gradle.kts).
+        String developmentJar = System.getProperty(AGENT_JAR_PROPERTY);
+        if (developmentJar != null) return Path.of(developmentJar);
         return layer.configuration().findModule(GraphicsBootstrapperGate.class.getModule().getName())
                 .flatMap(GraphicsBootstrapperGate::jarPath)
                 .orElseThrow(() -> new IllegalStateException(Constants.MODID + " is not running from a jar"));
